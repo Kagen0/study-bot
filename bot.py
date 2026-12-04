@@ -10,7 +10,7 @@ from openai import AsyncOpenAI
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 AI_API_KEY = os.getenv("AI_API_KEY")
 
-AI_BASE_URL = "https://openrouter.ai"
+AI_BASE_URL = "https://openrouter.ai/api/v1"
 AI_MODEL = "openrouter/free"
 # =============================================
 
