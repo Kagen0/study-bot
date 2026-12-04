@@ -1,6 +1,8 @@
 import os
 import asyncio
 import sqlite3
+import urllib.request
+import json
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
@@ -11,7 +13,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 AI_API_KEY = os.getenv("AI_API_KEY")
 
 AI_BASE_URL = "https://openrouter.ai/api/v1"
-AI_MODEL = "openrouter/free"
 # =============================================
 
 bot = Bot(token=BOT_TOKEN)
@@ -19,6 +20,33 @@ dp = Dispatcher()
 client = AsyncOpenAI(api_key=AI_API_KEY, base_url=AI_BASE_URL)
 
 user_modes = {}
+
+
+def get_working_free_models() -> list[str]:
+    """Получает список актуальных бесплатных моделей с OpenRouter."""
+    fallback = [
+        "openrouter/free",
+        "google/gemma-3-27b-it:free",
+        "qwen/qwen3-32b:free",
+        "mistralai/mistral-small-3.1-24b-instruct:free",
+    ]
+    try:
+        req = urllib.request.Request(
+            f"{AI_BASE_URL}/models",
+            headers={"Authorization": f"Bearer {AI_API_KEY}"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            free_ids = [
+                m["id"]
+                for m in data.get("data", [])
+                if m.get("id", "").endswith(":free")
+            ]
+            if free_ids:
+                return ["openrouter/free"] + free_ids[:6]
+    except Exception as e:
+        print(f"Не удалось получить список моделей: {e}")
+    return fallback
 
 
 def init_db():
@@ -125,22 +153,31 @@ async def process_text(message: Message):
             "для подготовки к экзамену. Пиши чётко и на русском языке."
         )
 
-    try:
-        completion = await client.chat.completions.create(
-            model=AI_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": text[:4000]},
-            ],
-            temperature=0.5,
-        )
-        result = completion.choices[0].message.content
-        save_note(user_id, result)
+    models_to_try = get_working_free_models()
+    last_error = ""
 
-        await wait_msg.delete()
-        await message.answer(result)
-    except Exception as e:
-        await wait_msg.edit_text(f"Произошла ошибка при обращении к нейросети: {e}")
+    for model_id in models_to_try:
+        try:
+            completion = await client.chat.completions.create(
+                model=model_id,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": text[:4000]},
+                ],
+                temperature=0.5,
+            )
+            result = completion.choices[0].message.content
+            if result:
+                save_note(user_id, result)
+                await wait_msg.delete()
+                await message.answer(result)
+                return
+        except Exception as e:
+            last_error = f"[{model_id}] {e}"
+            print(f"Ошибка модели {last_error}")
+            continue
+
+    await wait_msg.edit_text(f"Не удалось получить ответ ни от одной модели.\nДетали: {last_error[:300]}")
 
 
 async def main():
